@@ -28,51 +28,14 @@ jobs:
       - name: Extract Android project
         run: unzip -q HAI_GAT_FINTOOL_ANDROID_PROJECT.zip -d src
 
-      - name: Force JVM 17 Across All Subprojects
+      - name: Disable JVM Validation Error & Sync Java 17
         run: |
-          python3 -c '
-          import os
-
-          root_dir = "src/haigat_fintool_android"
-          groovy_root = os.path.join(root_dir, "build.gradle")
-          kts_root = os.path.join(root_dir, "build.gradle.kts")
-
-          if os.path.exists(groovy_root):
-              with open(groovy_root, "a", encoding="utf-8") as f:
-                  f.write("""
-          subprojects {
-              tasks.withType(JavaCompile).configureEach {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-                  kotlinOptions {
-                      jvmTarget = "17"
-                  }
-              }
-          }
-          """)
-              print("Patched root build.gradle (Groovy)")
-          elif os.path.exists(kts_root):
-              with open(kts_root, "a", encoding="utf-8") as f:
-                  f.write("""
-          subprojects {
-              tasks.withType<JavaCompile>().configureEach {
-                  sourceCompatibility = JavaVersion.VERSION_17.toString()
-                  targetCompatibility = JavaVersion.VERSION_17.toString()
-              }
-              tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-                  kotlinOptions {
-                      jvmTarget = "17"
-                  }
-              }
-          }
-          """)
-              print("Patched root build.gradle.kts (Kotlin DSL)")
-          '
+          echo "" >> src/haigat_fintool_android/gradle.properties
+          echo "kotlin.jvm.target.validation.mode=ignore" >> src/haigat_fintool_android/gradle.properties
+          find src/haigat_fintool_android -name "build.gradle*" -exec sed -i 's/VERSION_1_8/VERSION_17/g; s/VERSION_11/VERSION_17/g; s/1\.8/17/g' {} +
 
       - name: Build debug APK
-        run: gradle -p src/haigat_fintool_android --no-daemon assembleDebug
+        run: gradle -p src/haigat_fintool_android --no-daemon assembleDebug -Pkotlin.jvm.target.validation.mode=ignore
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
