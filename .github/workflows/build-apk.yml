@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'HAI_GAT_FINTOOL_ANDROID_PROJECT.zip'
+      - 'app_icon.png'
       - '.github/workflows/build-apk.yml'
 permissions:
   contents: read
@@ -28,6 +29,109 @@ jobs:
       - name: Extract Android project
         run: unzip -q HAI_GAT_FINTOOL_ANDROID_PROJECT.zip -d src
 
+      - name: Rename App
+        run: |
+          python3 -c '
+          import glob, re
+
+          NEW_NAME = "FINTOOL"
+
+          for path in glob.glob("src/**/res/values*/strings.xml", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              content = re.sub(r"(<string\s+name=\"app_name\"[^>]*>).*?(</string>)", rf"\g<1>{NEW_NAME}\g<2>", content, flags=re.DOTALL)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content)
+
+          for path in glob.glob("src/**/AndroidManifest.xml", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              content = re.sub(r"android:label=\"(?!@string/)[^\"]*\"", f"android:label=\"{NEW_NAME}\"", content)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content)
+
+          print(f"Renamed app to: {NEW_NAME}")
+          '
+
+      - name: Replace App Icon (If app_icon.png exists)
+        run: |
+          if [ -f "app_icon.png" ]; then
+            pip install -q Pillow
+            python3 -c '
+          import os, glob
+          from PIL import Image
+
+          img = Image.open("app_icon.png").convert("RGBA")
+          res_dir = "src/haigat_fintool_android/app/src/main/res"
+
+          for xml_file in glob.glob(f"{res_dir}/mipmap-anydpi*/*.xml"):
+              os.remove(xml_file)
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
+          }
+          for folder, size in sizes.items():
+              target_dir = os.path.join(res_dir, folder)
+              os.makedirs(target_dir, exist_ok=True)
+              resized = img.resize((size, size), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(target_dir, "ic_launcher.png"))
+              resized.save(os.path.join(target_dir, "ic_launcher_round.png"))
+          print("Replaced all launcher icons successfully!")
+          '
+          fi
+
+      - name: Fix Tab Overflow & Status Bar Padding
+        run: |
+          python3 -c '
+          import glob, re
+
+          # 1. Vá giao diện Jetpack Compose (.kt)
+          for path in glob.glob("src/**/*.kt", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  code = f.read()
+              orig = code
+
+              if "Row(" in code and "rememberScrollState" not in code:
+                  code = code.replace(
+                      "import androidx.compose.foundation.layout.*",
+                      "import androidx.compose.foundation.layout.*\nimport androidx.compose.foundation.horizontalScroll\nimport androidx.compose.foundation.rememberScrollState"
+                  )
+                  if "rememberScrollState" not in code:
+                      code = re.sub(r"(package\s+[^\n]+\n)", r"\1import androidx.compose.foundation.horizontalScroll\nimport androidx.compose.foundation.rememberScrollState\n", code, count=1)
+
+              code = code.replace("TabRow(", "ScrollableTabRow(edgePadding = 0.dp, ")
+              code = re.sub(r"maxLines\s*=\s*1\s*,\s*overflow\s*=\s*TextOverflow\.Ellipsis", "maxLines = 1, softWrap = false", code)
+
+              if "statusBarsPadding()" not in code and "Column(" in code:
+                  code = code.replace("Column(\n        modifier = Modifier.fillMaxSize()", "Column(\n        modifier = Modifier.fillMaxSize().statusBarsPadding()", 1)
+                  code = code.replace("Column(modifier = Modifier.fillMaxSize()", "Column(modifier = Modifier.fillMaxSize().statusBarsPadding()", 1)
+
+              if code != orig:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(code)
+                  print("Patched Kotlin UI:", path)
+
+          # 2. Vá giao diện XML Layout
+          for path in glob.glob("src/**/res/layout/*.xml", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              orig = xml
+
+              if "fitsSystemWindows" not in xml:
+                  xml = re.sub(r"(<(?:LinearLayout|RelativeLayout|ConstraintLayout|ScrollView|androidx\.coordinatorlayout\.widget\.CoordinatorLayout)[^>]*)(>)", r"\1 android:fitsSystemWindows=\"true\"\2", xml, count=1)
+
+              xml = re.sub(r"android:ellipsize=\"end\"", "android:singleLine=\"true\"", xml)
+
+              if xml != orig:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(xml)
+                  print("Patched XML UI:", path)
+          '
+
       - name: Disable JVM Validation Error & Sync Java 17
         run: |
           echo "" >> src/haigat_fintool_android/gradle.properties
@@ -43,4 +147,3 @@ jobs:
           name: HAI-GAT-FINTOOL-V5-debug-apk
           path: src/haigat_fintool_android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          
