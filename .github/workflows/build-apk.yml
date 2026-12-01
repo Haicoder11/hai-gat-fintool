@@ -28,28 +28,47 @@ jobs:
       - name: Extract Android project
         run: unzip -q HAI_GAT_FINTOOL_ANDROID_PROJECT.zip -d src
 
-      - name: Sync Java 17 & Kotlin JVM Target
+      - name: Force JVM 17 Across All Subprojects
         run: |
           python3 -c '
-          import glob, re
+          import os
 
-          for path in glob.glob("src/**/build.gradle*", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
+          root_dir = "src/haigat_fintool_android"
+          groovy_root = os.path.join(root_dir, "build.gradle")
+          kts_root = os.path.join(root_dir, "build.gradle.kts")
 
-              content = re.sub(r"VERSION_1_8|VERSION_11", "VERSION_17", content)
-              content = re.sub(r"jvmTarget\s*=\s*[\"\x27](1\.8|8|11)[\"\x27]", "jvmTarget = \"17\"", content)
-
-              if "android {" in content and "jvmTarget" not in content:
-                  if path.endswith(".kts"):
-                      block = "\n    kotlinOptions {\n        jvmTarget = \"17\"\n    }\n"
-                  else:
-                      block = "\n    kotlinOptions {\n        jvmTarget = '\''17'\''\n    }\n"
-                  content = content.replace("android {", "android {" + block, 1)
-
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(content)
-          print("Synced JVM Target 17 successfully.")
+          if os.path.exists(groovy_root):
+              with open(groovy_root, "a", encoding="utf-8") as f:
+                  f.write("""
+          subprojects {
+              tasks.withType(JavaCompile).configureEach {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+                  kotlinOptions {
+                      jvmTarget = "17"
+                  }
+              }
+          }
+          """)
+              print("Patched root build.gradle (Groovy)")
+          elif os.path.exists(kts_root):
+              with open(kts_root, "a", encoding="utf-8") as f:
+                  f.write("""
+          subprojects {
+              tasks.withType<JavaCompile>().configureEach {
+                  sourceCompatibility = JavaVersion.VERSION_17.toString()
+                  targetCompatibility = JavaVersion.VERSION_17.toString()
+              }
+              tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+                  kotlinOptions {
+                      jvmTarget = "17"
+                  }
+              }
+          }
+          """)
+              print("Patched root build.gradle.kts (Kotlin DSL)")
           '
 
       - name: Build debug APK
@@ -61,3 +80,4 @@ jobs:
           name: HAI-GAT-FINTOOL-V5-debug-apk
           path: src/haigat_fintool_android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          
