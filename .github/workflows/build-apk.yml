@@ -13,23 +13,51 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
       - name: Extract Android project
         run: unzip -q HAI_GAT_FINTOOL_ANDROID_PROJECT.zip -d src
+
+      - name: Sync Java 17 & Kotlin JVM Target
+        run: |
+          python3 -c '
+          import glob, re
+
+          for path in glob.glob("src/**/build.gradle*", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read()
+
+              content = re.sub(r"VERSION_1_8|VERSION_11", "VERSION_17", content)
+              content = re.sub(r"jvmTarget\s*=\s*[\"\x27](1\.8|8|11)[\"\x27]", "jvmTarget = \"17\"", content)
+
+              if "android {" in content and "jvmTarget" not in content:
+                  if path.endswith(".kts"):
+                      block = "\n    kotlinOptions {\n        jvmTarget = \"17\"\n    }\n"
+                  else:
+                      block = "\n    kotlinOptions {\n        jvmTarget = '\''17'\''\n    }\n"
+                  content = content.replace("android {", "android {" + block, 1)
+
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content)
+          print("Synced JVM Target 17 successfully.")
+          '
+
       - name: Build debug APK
         run: gradle -p src/haigat_fintool_android --no-daemon assembleDebug
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: HAI-GAT-FINTOOL-V5-debug-apk
           path: src/haigat_fintool_android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          
