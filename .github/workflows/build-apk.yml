@@ -29,107 +29,113 @@ jobs:
       - name: Extract Android project
         run: unzip -q HAI_GAT_FINTOOL_ANDROID_PROJECT.zip -d src
 
-      - name: Rename App
+      - name: Patch HTML UI, App Name & Icon
         run: |
+          pip install -q Pillow
           python3 -c '
-          import glob, re
-
-          NEW_NAME = "FINTOOL"
-
-          for path in glob.glob("src/**/res/values*/strings.xml", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              content = re.sub(r"(<string\s+name=\"app_name\"[^>]*>).*?(</string>)", rf"\g<1>{NEW_NAME}\g<2>", content, flags=re.DOTALL)
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(content)
-
-          for path in glob.glob("src/**/AndroidManifest.xml", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              content = re.sub(r"android:label=\"(?!@string/)[^\"]*\"", f"android:label=\"{NEW_NAME}\"", content)
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(content)
-
-          print(f"Renamed app to: {NEW_NAME}")
-          '
-
-      - name: Replace App Icon (If app_icon.png exists)
-        run: |
-          if [ -f "app_icon.png" ]; then
-            pip install -q Pillow
-            python3 -c '
-          import os, glob
+          import os, glob, re
           from PIL import Image
 
-          img = Image.open("app_icon.png").convert("RGBA")
-          res_dir = "src/haigat_fintool_android/app/src/main/res"
+          root = "src/haigat_fintool_android/app/src/main"
+          NEW_NAME = "FINTOOL"
 
-          for xml_file in glob.glob(f"{res_dir}/mipmap-anydpi*/*.xml"):
-              os.remove(xml_file)
+          # 1. Vá giao diện index.html (chống đè thanh trạng thái + cho thanh 5 tab cuộn ngang đủ chữ)
+          html_path = os.path.join(root, "assets/index.html")
+          if os.path.exists(html_path):
+              with open(html_path, "r", encoding="utf-8") as f:
+                  html = f.read()
 
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192
-          }
-          for folder, size in sizes.items():
-              target_dir = os.path.join(res_dir, folder)
-              os.makedirs(target_dir, exist_ok=True)
-              resized = img.resize((size, size), Image.Resampling.LANCZOS)
-              resized.save(os.path.join(target_dir, "ic_launcher.png"))
-              resized.save(os.path.join(target_dir, "ic_launcher_round.png"))
-          print("Replaced all launcher icons successfully!")
-          '
-          fi
+              fix_css = """
+              <style id="fintool-ui-fix">
+                body {
+                  padding-top: max(36px, env(safe-area-inset-top)) !important;
+                }
+                /* Cho phép hàng chứa các nút tab cuộn ngang và không cắt chữ */
+                div:has(> button:nth-child(4)),
+                nav:has(> button:nth-child(4)),
+                [class*="tab"]:has(> button) {
+                  display: flex !important;
+                  flex-wrap: nowrap !important;
+                  overflow-x: auto !important;
+                  -webkit-overflow-scrolling: touch !important;
+                  gap: 8px !important;
+                  padding-bottom: 4px !important;
+                  scrollbar-width: none !important;
+                }
+                div:has(> button:nth-child(4))::-webkit-scrollbar,
+                nav:has(> button:nth-child(4))::-webkit-scrollbar {
+                  display: none !important;
+                }
+                div:has(> button:nth-child(4)) > button,
+                nav:has(> button:nth-child(4)) > button,
+                [class*="tab"] > button {
+                  flex: 0 0 auto !important;
+                  width: auto !important;
+                  min-width: max-content !important;
+                  white-space: nowrap !important;
+                  overflow: visible !important;
+                  text-overflow: unset !important;
+                  padding-left: 14px !important;
+                  padding-right: 14px !important;
+                }
+              </style>
+              """
+              if "</head>" in html:
+                  html = html.replace("</head>", fix_css + "\n</head>", 1)
+              else:
+                  html = fix_css + "\n" + html
 
-      - name: Fix Tab Overflow & Status Bar Padding
-        run: |
-          python3 -c '
-          import glob, re
+              with open(html_path, "w", encoding="utf-8") as f:
+                  f.write(html)
+              print("Patched index.html UI successfully!")
 
-          # 1. Vá giao diện Jetpack Compose (.kt)
-          for path in glob.glob("src/**/*.kt", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  code = f.read()
-              orig = code
+          # 2. Tạo bộ icon từ app_icon.png nếu có
+          has_icon = False
+          if os.path.exists("app_icon.png"):
+              img = Image.open("app_icon.png").convert("RGBA")
+              res_dir = os.path.join(root, "res")
+              for xml_file in glob.glob(f"{res_dir}/mipmap-anydpi*/*.xml"):
+                  os.remove(xml_file)
 
-              if "Row(" in code and "rememberScrollState" not in code:
-                  code = code.replace(
-                      "import androidx.compose.foundation.layout.*",
-                      "import androidx.compose.foundation.layout.*\nimport androidx.compose.foundation.horizontalScroll\nimport androidx.compose.foundation.rememberScrollState"
-                  )
-                  if "rememberScrollState" not in code:
-                      code = re.sub(r"(package\s+[^\n]+\n)", r"\1import androidx.compose.foundation.horizontalScroll\nimport androidx.compose.foundation.rememberScrollState\n", code, count=1)
+              sizes = {
+                  "mipmap-mdpi": 48,
+                  "mipmap-hdpi": 72,
+                  "mipmap-xhdpi": 96,
+                  "mipmap-xxhdpi": 144,
+                  "mipmap-xxxhdpi": 192
+              }
+              for folder, size in sizes.items():
+                  target_dir = os.path.join(res_dir, folder)
+                  os.makedirs(target_dir, exist_ok=True)
+                  resized = img.resize((size, size), Image.Resampling.LANCZOS)
+                  resized.save(os.path.join(target_dir, "ic_launcher.png"))
+                  resized.save(os.path.join(target_dir, "ic_launcher_round.png"))
+              has_icon = True
+              print("Generated mipmap icons from app_icon.png!")
 
-              code = code.replace("TabRow(", "ScrollableTabRow(edgePadding = 0.dp, ")
-              code = re.sub(r"maxLines\s*=\s*1\s*,\s*overflow\s*=\s*TextOverflow\.Ellipsis", "maxLines = 1, softWrap = false", code)
+          # 3. Sửa tên app & gắn icon vào file Manifest (hỗ trợ cả AndroidManifes.xml lẫn AndroidManifest.xml)
+          for m_path in glob.glob(os.path.join(root, "AndroidManife*.xml")):
+              with open(m_path, "r", encoding="utf-8") as f:
+                  manifest = f.read()
 
-              if "statusBarsPadding()" not in code and "Column(" in code:
-                  code = code.replace("Column(\n        modifier = Modifier.fillMaxSize()", "Column(\n        modifier = Modifier.fillMaxSize().statusBarsPadding()", 1)
-                  code = code.replace("Column(modifier = Modifier.fillMaxSize()", "Column(modifier = Modifier.fillMaxSize().statusBarsPadding()", 1)
+              manifest = re.sub(r"android:label=\"[^\"]*\"", f"android:label=\"{NEW_NAME}\"", manifest)
+              if has_icon:
+                  if "android:icon=" in manifest:
+                      manifest = re.sub(r"android:icon=\"[^\"]*\"", "android:icon=\"@mipmap/ic_launcher\"", manifest)
+                  else:
+                      manifest = manifest.replace("<application", "<application\n        android:icon=\"@mipmap/ic_launcher\"\n        android:roundIcon=\"@mipmap/ic_launcher_round\"", 1)
 
-              if code != orig:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(code)
-                  print("Patched Kotlin UI:", path)
+              with open(m_path, "w", encoding="utf-8") as f:
+                  f.write(manifest)
+              print("Updated Manifest:", m_path)
 
-          # 2. Vá giao diện XML Layout
-          for path in glob.glob("src/**/res/layout/*.xml", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  xml = f.read()
-              orig = xml
-
-              if "fitsSystemWindows" not in xml:
-                  xml = re.sub(r"(<(?:LinearLayout|RelativeLayout|ConstraintLayout|ScrollView|androidx\.coordinatorlayout\.widget\.CoordinatorLayout)[^>]*)(>)", r"\1 android:fitsSystemWindows=\"true\"\2", xml, count=1)
-
-              xml = re.sub(r"android:ellipsize=\"end\"", "android:singleLine=\"true\"", xml)
-
-              if xml != orig:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(xml)
-                  print("Patched XML UI:", path)
+          # 4. Đổi strings.xml nếu có
+          for s_path in glob.glob(os.path.join(root, "res/values*/strings.xml")):
+              with open(s_path, "r", encoding="utf-8") as f:
+                  s_xml = f.read()
+              s_xml = re.sub(r"(<string\s+name=\"app_name\"[^>]*>).*?(</string>)", rf"\g<1>{NEW_NAME}\g<2>", s_xml, flags=re.DOTALL)
+              with open(s_path, "w", encoding="utf-8") as f:
+                  f.write(s_xml)
           '
 
       - name: Disable JVM Validation Error & Sync Java 17
@@ -147,3 +153,4 @@ jobs:
           name: HAI-GAT-FINTOOL-V5-debug-apk
           path: src/haigat_fintool_android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          
